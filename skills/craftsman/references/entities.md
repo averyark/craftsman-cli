@@ -62,6 +62,15 @@ return Profile:Reducers(Reducers)
 | `Owner` | Fields the owner receives; without it they receive every field not starting `_` |
 | `Migrations` | Save-data migrations. They belong here, never on `Control.Store` |
 | `Label` | Name in the console |
+| `Sections` | Optional, ledger only. Groups `State`'s **top-level** fields into parts the console shows as their own rows and cards, still one document in one key: `{ { Label = "Currency", Fields = { "Gold", "Gems" } }, "Inventory", "Stats" }`, where a string is one field named by itself. A field may be in one section at most; fields in none show as Other |
+
+Two entities may never name the same `Store` (compared ignoring case): the
+declaration refuses it. To keep several parts of a player's data in one key,
+which saves DataStore budget (every key costs an active player about 2 reads
+and 2 writes a minute), nest them in one entity's `State` and declare
+`Sections`. Group fields that are written together, and keep a large part that
+rarely changes in an entity of its own, because the whole document is rewritten
+whenever any part changes.
 
 ## Reducers
 
@@ -105,6 +114,7 @@ local profiles = Control.Store({
 	-- OnSaved = function(key, kind, fields, state, opId) end, -- once, when the change is known to be saved
 	-- OnTurned = function(key, kind, fields, why, opId) end, -- once, when it was not saved or cannot be known
 	-- OnLoadFailed = function(player, reason) end, -- having one stops the kick; the player stays with no session
+	-- SaveInterval = 60, -- seconds between saves of queued changes; default 30. Longer saves budget, but a crash loses more
 })
 
 return Control
