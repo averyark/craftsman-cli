@@ -89,8 +89,13 @@ whenever any part changes.
   any refinement makes it an **operation** in the console's catalogue, and then
   the impact is required.
 - Refinements: `.Label(text)`, `.Named(key)`, `.Permission(key)`,
-  `.Tier("routine" | "valued" | "structural")`, `.Irreversible()`,
-  `.Factor(f)`, `.Approver(bool)`, `.Constrain(c)`.
+  `.Tier("routine" | "valued" | "structural")`, `.Section(label)`,
+  `.Irreversible()`, `.Factor(f)`, `.Approver(bool)`, `.Constrain(c)`.
+- `.Section("Currency")` names one of the entity's `Sections` labels (matched
+  ignoring case), so the console shows the action when a moderator picks that
+  section. An action without it shows under every section. It is refused when
+  the entity declares no `Sections` or no section of that label, and when it is
+  called twice.
 - `.Grants("Amount")` names the field that hands out value, which budgets meter.
 - Don't write a generic "SetField" reducer for admins: the console already gets
   a provided edit operation for every field of `State`.
