@@ -16,7 +16,7 @@
 #             commits and changelogs, downloads the Craftsman packages
 #             craftsman.lock names, and downloads each place's Studio place.
 #   build     no id-token. Installs the tools and builds on those files.
-#   handover  id-token. curl and jq only: checks both artifacts against the
+#   handover  id-token. curl and jq only: checks both sets of files against the
 #             SHA-256 the other jobs reported, then hands the candidates over.
 #
 # Keep it that way when you edit this file: never install or run a tool in
@@ -569,15 +569,26 @@ jobs:
             done) | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}'
           }
           echo "inputs=$(digest "$RUNNER_TEMP/inputs")" >> "$GITHUB_OUTPUT"
-          echo "artifact=release-inputs-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "artifact=release-inputs-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      # The Actions cache, never an artifact: artifacts count against the
+      # account's Actions storage. A cache key is shared by every run of the
+      # branch, so it carries the run's id, and later jobs re-check each file
+      # against the SHA-256 sealed above.
+      - name: Stage the inputs
+        run: |
+          set -euo pipefail
+          if [ ! -d "$RUNNER_TEMP/inputs" ] || [ -z "$(ls -A "$RUNNER_TEMP/inputs")" ]; then
+            echo "::error::There are no inputs to hand on"
+            exit 1
+          fi
+          cp -R "$RUNNER_TEMP/inputs" .release-inputs
 
       - name: Keep the inputs
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: ${{ steps.seal.outputs.artifact }}
-          path: ${{ runner.temp }}/inputs/
-          if-no-files-found: error
-          retention-days: 1
+          path: .release-inputs
+          key: ${{ steps.seal.outputs.artifact }}
 
   # No id-token: this job runs Rokit's tools, Wally and Ember packages, and
   # your own scripts.
@@ -601,10 +612,18 @@ jobs:
           lfs: true
 
       - name: Fetch the inputs
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: ${{ needs.prepare.outputs.artifact }}
-          path: ${{ runner.temp }}/inputs
+          path: .release-inputs
+          key: ${{ needs.prepare.outputs.artifact }}
+          fail-on-cache-miss: true
+
+      - name: Place the inputs
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/inputs"
+          cp -R .release-inputs/. "$RUNNER_TEMP/inputs/"
+          rm -rf .release-inputs
 
       - name: Check the inputs
         env:
@@ -775,18 +794,22 @@ jobs:
             printf '%s\t%s\n' "${file#dist/}" "$(sha256sum -- "$file" | cut -d' ' -f1)"
           done | jq -R -s -c 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): .[1]}) | add // {}' > "$RUNNER_TEMP/candidates.json"
           echo "candidates=$(cat "$RUNNER_TEMP/candidates.json")" >> "$GITHUB_OUTPUT"
-          echo "artifact=release-candidate-$GITHUB_SHA-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "artifact=release-candidate-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
-      - name: Keep the candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - name: Stage the candidates
+        if: steps.record.outputs.candidates != '{}'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p .release-candidate
+          cp dist/*.rbxl dist/*.release.json dist/*.manifest.json .release-candidate/
+
+      - name: Keep the candidates
+        if: steps.record.outputs.candidates != '{}'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: ${{ steps.record.outputs.artifact }}
-          path: |
-            dist/*.rbxl
-            dist/*.release.json
-            dist/*.manifest.json
-          if-no-files-found: ignore
-          retention-days: 1
+          path: .release-candidate
+          key: ${{ steps.record.outputs.artifact }}
 
   # curl and jq only: this job can mint the OIDC token. Runs after a failed
   # build too, so a place waiting for a Studio place is still registered.
@@ -801,17 +824,33 @@ jobs:
 
     steps:
       - name: Fetch the inputs
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: ${{ needs.prepare.outputs.artifact }}
-          path: ${{ runner.temp }}/inputs
+          path: .release-inputs
+          key: ${{ needs.prepare.outputs.artifact }}
+          fail-on-cache-miss: true
+
+      - name: Place the inputs
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/inputs"
+          cp -R .release-inputs/. "$RUNNER_TEMP/inputs/"
+          rm -rf .release-inputs
 
       - name: Fetch the candidates
         if: needs.build.result == 'success' && needs.build.outputs.candidates != '{}'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          name: ${{ needs.build.outputs.artifact }}
-          path: ${{ runner.temp }}/dist
+          path: .release-candidate
+          key: ${{ needs.build.outputs.artifact }}
+          fail-on-cache-miss: true
+
+      - name: Place the candidates
+        if: needs.build.result == 'success' && needs.build.outputs.candidates != '{}'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dist"
+          cp -R .release-candidate/. "$RUNNER_TEMP/dist/"
 
       - name: Hand the candidates to Project Control
         working-directory: ${{ runner.temp }}
