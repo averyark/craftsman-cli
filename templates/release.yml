@@ -786,7 +786,7 @@ jobs:
             dist/*.release.json
             dist/*.manifest.json
           if-no-files-found: ignore
-          retention-days: 30
+          retention-days: 1
 
   # curl and jq only: this job can mint the OIDC token. Runs after a failed
   # build too, so a place waiting for a Studio place is still registered.
